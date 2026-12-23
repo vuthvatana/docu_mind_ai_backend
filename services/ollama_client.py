@@ -53,9 +53,10 @@ def _post(
     timeout: float | None,
     max_attempts: int,
     on_line: Callable[[dict], None] | None = None,
+    retry_timeouts: bool = False,
 ) -> dict:
     """POST to Ollama. With `on_line`, the reply is streamed and each JSON line passed on;
-    the last line is returned."""
+    the last line is returned. `retry_timeouts` is for short requests that may be repeated."""
     seconds = timeout or settings.ollama_timeout_seconds
     for attempt in range(1, max_attempts + 1):
         try:
@@ -97,6 +98,9 @@ def _post(
                 status_code=503,
             ) from exc
         except httpx.TimeoutException as exc:
+            if retry_timeouts and attempt < max_attempts:
+                logger.warning("Ollama did not reply in %s seconds, retrying", seconds)
+                continue
             raise error_cls(
                 "The local model took too long to respond. Try again, or raise "
                 "OLLAMA_TIMEOUT_SECONDS in backend/.env.",
@@ -195,5 +199,10 @@ def embed(texts: list[str], error_cls: type[GeminiServiceError], timeout: float 
         "input": texts,
         "keep_alive": settings.ollama_keep_alive,
     }
-    reply = _post("/api/embed", body, error_cls, "create embeddings", timeout, 3)
+    # With a time limit, a user is waiting. The reply can get lost on the way from another
+    # computer; by then the model is loaded, so asking again is quick.
+    reply = _post(
+        "/api/embed", body, error_cls, "create embeddings", timeout, 3,
+        retry_timeouts=timeout is not None,
+    )
     return [list(vector) for vector in reply.get("embeddings") or []]

@@ -116,6 +116,39 @@ ok("a hung rewrite falls back to the question as typed", value == "and then?" an
 error, _ = timed(lambda: es.embed_documents(["a"]))
 ok("background work retries timeouts, then gives up", isinstance(error, EmbeddingError) and error.status_code == 504 and len(waits) == 5)
 
+# ---- Ollama on another computer: a reply can get lost on the way ----
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import services.ollama_client as oc
+
+lost, asked, release = [1], [], threading.Event()  # lost[0]: how many replies never arrive
+
+
+class FakeOllama(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        asked.append(self.path)
+        if len(asked) <= lost[0]:
+            release.wait(10)
+            return
+        self.send_response(200); self.end_headers(); self.wfile.write(b'{"embeddings": [[3.0, 4.0]]}')
+    def log_message(self, *args): pass
+
+
+fake = ThreadingHTTPServer(("127.0.0.1", 0), FakeOllama); fake.daemon_threads = True
+threading.Thread(target=fake.serve_forever, daemon=True).start()
+settings.llm_provider, settings.ollama_url = "ollama", f"http://127.0.0.1:{fake.server_port}"
+es.QUERY_TIMEOUT_SECONDS = 0.5
+ok("a question is embedded again when Ollama's reply is lost", es.embed_query("q") == [0.6, 0.8] and len(asked) == 2)
+asked.clear(); lost[0] = 99
+error, seconds = timed(lambda: es.embed_query("q"))
+ok("...but not forever", isinstance(error, EmbeddingError) and error.status_code == 504 and len(asked) == 3 and seconds < 5)
+asked.clear()
+error, _ = timed(lambda: oc.chat([], GenerationError, "test", timeout=0.5))
+ok("a slow answer is not asked for again", isinstance(error, GenerationError) and asked.count("/api/chat") == 1)
+release.set(); fake.shutdown()
+settings.llm_provider = "gemini"
+
 # ---- Configuration ----
 for field, value in (("gemini_timeout_seconds", 5), ("embedding_batch_delay", -1)):
     try: Settings(**{field: value}); ok(f"{field}={value} is rejected", False)

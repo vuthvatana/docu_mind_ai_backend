@@ -12,6 +12,7 @@ from services.errors import EmbeddingError
 from services.gemini_client import call_with_retry, get_client, quick_http_options
 
 DOCUMENT_ATTEMPTS = 6  # indexing runs in the background, so it can wait out rate limits
+QUERY_TIMEOUT_SECONDS = 30  # per attempt, for the question of a waiting user (Ollama)
 FULL_DIMENSIONS = 3072  # the model's native size; smaller sizes must be normalized
 
 
@@ -26,7 +27,7 @@ def _embed_batch(texts: list[str], task_type: str, background: bool) -> list[lis
     `background` work waits longer for a rate limit to reset than a user's question does.
     """
     if settings.use_ollama:
-        vectors = ollama_client.embed(texts, EmbeddingError, timeout=None if background else 60)
+        vectors = ollama_client.embed(texts, EmbeddingError, timeout=None if background else QUERY_TIMEOUT_SECONDS)
         if len(vectors) != len(texts) or any(not vector for vector in vectors):
             raise EmbeddingError("Ollama returned an unexpected number of embeddings.")
         return [_normalize(vector) for vector in vectors]
