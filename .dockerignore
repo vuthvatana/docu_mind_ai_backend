@@ -1,0 +1,17 @@
+# Never put secrets or user data in the image
+.env
+.env.*
+data/
+
+.git/
+.gitignore
+.venv/
+venv/
+**/__pycache__/
+**/*.pyc
+
+# Not needed to run the app
+tests/
+agents/tests/
+evaluation/
+requirements-dev.txt
