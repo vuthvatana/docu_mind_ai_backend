@@ -50,8 +50,8 @@ def _outcome(message: ChatMessageOut) -> str:
     return message.origin
 
 
-def build(owner_id: str, days: int, utc_offset_minutes: int = 0, now: datetime | None = None) -> DashboardResponse:
-    """The figures for one user. `days` is the period for everything about chats,
+def build(owner_id: str | None, days: int, utc_offset_minutes: int = 0, now: datetime | None = None) -> DashboardResponse:
+    """The figures for one user (None: everyone together). `days` is the period for everything about chats,
     counted in whole local days with today as the last; documents are counted as they are now."""
     offset = timedelta(minutes=utc_offset_minutes)
     today = ((now or datetime.now(timezone.utc)) + offset).date()

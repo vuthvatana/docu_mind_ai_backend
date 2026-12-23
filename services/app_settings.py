@@ -55,6 +55,13 @@ def update(new: AppSettings, user_id: str = "local") -> AppSettings:
         return new
 
 
+def delete(user_id: str) -> None:
+    """Forget the settings of a deleted account."""
+    with _lock:
+        _path(user_id).unlink(missing_ok=True)
+        _cache.pop(user_id, None)
+
+
 def copy(source: str, target: str) -> None:
     """Give a user the settings someone else saved, if there are any."""
     with _lock:

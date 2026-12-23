@@ -44,6 +44,16 @@ class User:
 LOCAL_USER = User(LOCAL_USER_ID, "")
 
 
+@dataclass(frozen=True)
+class Account:
+    """An account as the admin sees it."""
+
+    id: str
+    username: str
+    created_at: float
+    disabled: bool
+
+
 @contextmanager
 def _database() -> Iterator[sqlite3.Connection]:
     """Open the database for one transaction. Closes it again, which `with connection` does not."""
@@ -59,6 +69,7 @@ def _database() -> Iterator[sqlite3.Connection]:
             CREATE TABLE IF NOT EXISTS sessions (
                 token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at REAL NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS disabled_users (user_id TEXT PRIMARY KEY);
             """
         )
         with connection:
@@ -135,6 +146,9 @@ def _limit_signups(address: str) -> None:
 def sign_up(username: str, password: str, address: str = "") -> tuple[User, bool]:
     """Create an account. The second value is True for the very first one."""
     _limit_signups(address)
+    if _is_admin_name(username):
+        # Otherwise a stranger could become the admin by taking the name first.
+        raise AuthError("This username is already taken.", 409)
     user = User(uuid.uuid4().hex, username)
     hashed = hash_password(password)
     try:
@@ -160,6 +174,8 @@ def sign_in(username: str, password: str, address: str = "") -> User:
     _record(key, valid)
     if not valid:
         raise AuthError("The username or password is wrong.", 401)
+    if is_disabled(row[0]):  # only said to someone who knows the password
+        raise AuthError("This account is disabled. Ask the administrator.", 403)
     return User(row[0], row[1])
 
 
@@ -181,6 +197,50 @@ def find_user(username: str) -> User | None:
     with _database() as db:
         row = db.execute("SELECT id, username FROM users WHERE name_key = ?", (key,)).fetchone()
     return User(*row) if row else None
+
+
+# --- the admin -------------------------------------------------------------
+
+
+def _is_admin_name(username: str) -> bool:
+    admin = settings.admin_username.strip()
+    return bool(admin) and _name_key(username) == _name_key(admin)
+
+
+def is_admin(user: User) -> bool:
+    return settings.auth_enabled and user.id != LOCAL_USER_ID and _is_admin_name(user.username)
+
+
+def list_accounts() -> list[Account]:
+    with _database() as db:
+        rows = db.execute(
+            "SELECT id, username, created_at, id IN (SELECT user_id FROM disabled_users) "
+            "FROM users ORDER BY created_at"
+        )
+        return [Account(row[0], row[1], row[2], bool(row[3])) for row in rows]
+
+
+def is_disabled(user_id: str) -> bool:
+    with _database() as db:
+        row = db.execute("SELECT 1 FROM disabled_users WHERE user_id = ?", (user_id,)).fetchone()
+    return row is not None
+
+
+def set_disabled(user_id: str, disabled: bool) -> None:
+    """A disabled account keeps its data, but is signed out everywhere and cannot sign in."""
+    with _database() as db:
+        if disabled:
+            db.execute("INSERT OR IGNORE INTO disabled_users VALUES (?)", (user_id,))
+            db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        else:
+            db.execute("DELETE FROM disabled_users WHERE user_id = ?", (user_id,))
+
+
+def delete_user(user_id: str) -> None:
+    """Remove the account itself. Its documents and chats are removed by routes/admin.py."""
+    with _database() as db:
+        for table, column in (("sessions", "user_id"), ("disabled_users", "user_id"), ("users", "id")):
+            db.execute(f"DELETE FROM {table} WHERE {column} = ?", (user_id,))
 
 
 # --- sessions --------------------------------------------------------------
@@ -209,7 +269,8 @@ def session_user(token: str | None) -> User | None:
     with _database() as db:
         row = db.execute(
             "SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id "
-            "WHERE s.token_hash = ? AND s.expires_at > ?",
+            "WHERE s.token_hash = ? AND s.expires_at > ? "
+            "AND s.user_id NOT IN (SELECT user_id FROM disabled_users)",
             (_token_hash(token), time.time()),
         ).fetchone()
     return User(*row) if row else None

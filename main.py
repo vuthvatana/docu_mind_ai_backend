@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 import logging
 
 from config import settings
-from routes import auth, chat, dashboard, documents, health, profile, settings as settings_routes, tools
+from routes import admin, auth, chat, dashboard, documents, health, profile, settings as settings_routes, tools
 from services.ingestion_service import recover_interrupted
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(name)s: %(message)s")
@@ -51,6 +51,7 @@ app.add_middleware(
 # All API routes live under /api
 app.include_router(health.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
+app.include_router(admin.router, prefix="/api")
 app.include_router(documents.router, prefix="/api")
 app.include_router(dashboard.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")

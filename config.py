@@ -87,6 +87,8 @@ class Settings(BaseSettings):
     auth_enabled: bool = True
     allow_signup: bool = True  # False: nobody can create another account
     signups_per_hour: int = 20  # from one address; the Vite proxy makes everyone one address
+    # The account that may use the admin dashboard. Create it first: nobody can sign up with this name.
+    admin_username: str = ""
     cookie_secure: bool = False  # True when the app is served over https
 
     # Write questions, answers and web searches to the backend terminal, to find problems

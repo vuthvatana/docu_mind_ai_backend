@@ -48,6 +48,12 @@ def save(profile: Profile, user_id: str = "local") -> Profile:
         return profile
 
 
+def delete(user_id: str) -> None:
+    """Forget the summary of a deleted account."""
+    with _lock:
+        _path(user_id).unlink(missing_ok=True)
+
+
 def for_answers(user_id: str = "local") -> str:
     """The summary to use in answers, or "" if there is none or it is switched off."""
     profile = get(user_id)
