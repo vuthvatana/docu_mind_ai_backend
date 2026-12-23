@@ -8,6 +8,9 @@ WORKDIR /app
 COPY requirements.txt constraints.txt ./
 RUN pip install --no-cache-dir -r requirements.txt -c constraints.txt
 
+# Only used when TS_AUTHKEY is set (see start.sh)
+COPY --from=docker.io/tailscale/tailscale:stable /usr/local/bin/tailscaled /usr/local/bin/tailscale /usr/local/bin/
+
 COPY . .
 
 # Safe defaults for a public server. Variables set on the host override them.
@@ -20,4 +23,4 @@ ENV LLM_PROVIDER=gemini \
 EXPOSE 8000
 
 # One worker only: accounts, chats and ChromaDB are files used by a single process.
-CMD ["sh", "-c", "exec uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]
+CMD ["sh", "/app/start.sh"]

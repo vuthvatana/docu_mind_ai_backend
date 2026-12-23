@@ -29,6 +29,11 @@ def _url(path: str) -> str:
     return settings.ollama_url.rstrip("/") + path
 
 
+def _proxy() -> str | None:
+    """The proxy that reaches an Ollama on another computer (see start.sh), if there is one."""
+    return settings.ollama_proxy.strip() or None
+
+
 def _model_missing(response: httpx.Response) -> str | None:
     """The model name, if Ollama says it has not been downloaded."""
     if response.status_code != 404:
@@ -54,7 +59,7 @@ def _post(
     seconds = timeout or settings.ollama_timeout_seconds
     for attempt in range(1, max_attempts + 1):
         try:
-            with httpx.Client(timeout=httpx.Timeout(seconds, connect=5)) as client:
+            with httpx.Client(timeout=httpx.Timeout(seconds, connect=5), proxy=_proxy()) as client:
                 with client.stream("POST", _url(path), json=body) as response:
                     if response.status_code >= 400:
                         response.read()
@@ -113,7 +118,7 @@ def _can_think(model: str) -> bool:
     """Whether the model supports `think` (Ollama rejects it for the others). Asked once."""
     if model not in _thinking_models:
         try:
-            reply = httpx.post(_url("/api/show"), json={"model": model}, timeout=10)
+            reply = httpx.post(_url("/api/show"), json={"model": model}, timeout=10, proxy=_proxy())
             _thinking_models[model] = "thinking" in (reply.json().get("capabilities") or [])
         except (httpx.HTTPError, ValueError):
             return False  # do not remember: Ollama may simply not be running yet

@@ -30,6 +30,7 @@ class Settings(BaseSettings):
 
     # Ollama (used when LLM_PROVIDER=ollama)
     ollama_url: str = "http://127.0.0.1:11434"
+    ollama_proxy: str = ""  # HTTP proxy for Ollama only; start.sh sets it when Tailscale is used
     ollama_model: str = "qwen3:4b-instruct"  # answers, tools, rewriting and the web agent
     ollama_embedding_model: str = "bge-m3"
     ollama_ocr_model: str = ""  # a vision model such as qwen2.5vl; empty: no OCR of scans
