@@ -1,11 +1,12 @@
 """Read and change the user-adjustable settings."""
 
 from fastapi import APIRouter
+from pydantic import BaseModel
 
 from schemas.settings import AppSettings, SettingsLimits, SettingsResponse
 from routes.auth import CurrentUser
 from agents.tools import web_search
-from services import app_settings
+from services import app_settings, usage
 from services.document_registry import registry
 from services.text_splitter import INDEX_VERSION
 
@@ -38,6 +39,16 @@ def _response(current: AppSettings, owner_id: str) -> SettingsResponse:
 @router.get("/settings", response_model=SettingsResponse)
 def get_settings(user: CurrentUser) -> SettingsResponse:
     return _response(app_settings.get(user.id), user.id)
+
+
+class Usage(BaseModel):
+    limit: int  # requests in 24 hours; 0: no limit
+    used: int
+
+
+@router.get("/usage", response_model=Usage)
+def get_usage(user: CurrentUser) -> Usage:
+    return Usage(limit=usage.limit_for(user), used=usage.used(user.id))
 
 
 @router.put("/settings", response_model=SettingsResponse)

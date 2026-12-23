@@ -92,6 +92,7 @@ class ChatMessageOut(BaseModel):
     web_sources: list[WebSourceReference] = []
     stopped: bool = False
     feedback: Literal["up", "down"] | None = None  # the user's rating of an answer
+    suggestions: list[str] | None = None  # what to ask next; None: not made yet
     file: FileOffer | None = None
     backup: bool = False  # Gemini answered, because Ollama could not be reached
     created_at: str
@@ -137,6 +138,10 @@ class Feedback(BaseModel):
     """The rating of an answer. null takes it back."""
 
     feedback: Literal["up", "down"] | None
+
+
+class Suggestions(BaseModel):
+    questions: list[str]
 
 
 class DeleteConversationResponse(BaseModel):

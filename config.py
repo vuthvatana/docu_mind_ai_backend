@@ -94,6 +94,7 @@ class Settings(BaseSettings):
     # Accounts. Without them, everyone who can open the app shares the same data.
     auth_enabled: bool = True
     allow_signup: bool = True  # False: nobody can create another account
+    daily_limit: int = 0  # requests per user in 24 hours; 0: no limit. The admin can change it
     signups_per_hour: int = 20  # from one address; the Vite proxy makes everyone one address
     # The account that may use the admin dashboard. Create it first: nobody can sign up with this name.
     admin_username: str = ""

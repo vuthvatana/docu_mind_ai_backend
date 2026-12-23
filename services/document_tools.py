@@ -2,6 +2,7 @@
 
 import json
 import random
+import re
 from typing import Literal
 
 from google.genai import types
@@ -170,6 +171,55 @@ def make_quiz(
     if not questions:
         raise GenerationError("No quiz could be made from this document. Please try again.")
     return questions, cut
+
+
+class Flashcard(BaseModel):
+    front: str
+    back: str
+
+
+def _page_last(text: str) -> str:
+    """Small models write "(page 3) The answer"; it reads better the other way around."""
+    return re.sub(r"^\s*(\([^()]*\d[^()]*\))[\s:.-]*(\S.*)$", r"\2 \1", text, flags=re.DOTALL).strip()
+
+
+def make_flashcards(
+    record: DocumentRecord, count: int, language: Language
+) -> tuple[list[Flashcard], bool]:
+    """Return cards to learn from, and whether only part of the document was read."""
+    text, cut = _excerpt(record, _limit())
+    instruction = (
+        f"You write {count} flashcards that help someone learn a document. `front` is a short "
+        "question or a term. `back` is its answer or meaning according to the document, in at "
+        "most two sentences. One fact per card. Cover different parts of the document, the most "
+        "important facts first. Write fewer cards if the document is too short."
+    )
+    reply = _ask(instruction, _wrap(record.filename, text), language, schema=list[Flashcard])
+    try:
+        cards = TypeAdapter(list[Flashcard]).validate_json(reply)
+    except ValidationError as exc:
+        raise GenerationError("The model returned unusable cards. Please try again.") from exc
+    usable: dict[str, Flashcard] = {}
+    for card in cards:
+        if _key(card.front) and _key(card.back):
+            usable.setdefault(_key(card.front), Flashcard(front=_page_last(card.front), back=_page_last(card.back)))
+    if not usable:
+        raise GenerationError("No cards could be made from this document. Please try again.")
+    return list(usable.values())[:count], cut
+
+
+def make_notes(record: DocumentRecord, language: Language) -> tuple[str, bool]:
+    """Return study notes in Markdown, and whether only part of the document was read."""
+    text, cut = _excerpt(record, _limit())
+    instruction = (
+        "You write study notes about a document in Markdown, for a student who prepares for an "
+        "exam. Write these sections, with headings in the language of the notes: the main ideas "
+        "(short bullet points, grouped by topic), key terms (a table with the term and its "
+        "meaning), what to remember (the most important facts, numbers and dates), and three "
+        "questions to check yourself, without answers. Leave out a section if the document has "
+        "nothing for it."
+    )
+    return _ask(instruction, _wrap(record.filename, text), language), cut
 
 
 class _Quiz(BaseModel):

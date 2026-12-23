@@ -12,7 +12,7 @@ import httpx
 
 from config import settings
 from schemas.admin import AdminOverview, AdminUser, SystemStatus
-from services import auth_service, dashboard, ollama_client, problems, site_settings
+from services import auth_service, dashboard, ollama_client, problems, site_settings, usage
 from services.auth_service import User
 from services.conversation_store import store
 from services.document_registry import registry
@@ -40,6 +40,7 @@ def users() -> list[AdminUser]:
         chats[chat.owner_id] += 1
         questions[chat.owner_id] += sum(m.role == "user" for m in chat.messages)
         active[chat.owner_id] = max(active[chat.owner_id], chat.updated_at)
+    recent = usage.counts()
     return [
         AdminUser(
             id=account.id,
@@ -52,6 +53,7 @@ def users() -> list[AdminUser]:
             size_bytes=sizes[account.id],
             chats=chats[account.id],
             questions=questions[account.id],
+            recent_requests=recent.get(account.id, 0),
         )
         for account in reversed(auth_service.list_accounts())
     ]
@@ -107,4 +109,5 @@ def overview(days: int, utc_offset_minutes: int) -> AdminOverview:
         llm_provider=settings.llm_provider,
         answer_model=settings.answer_model,
         signup_allowed=site_settings.signup_allowed(),
+        daily_limit=site_settings.daily_limit(),
     )

@@ -31,10 +31,12 @@ from schemas.chat import (
     HistoryResponse,
     SourceReference,
     StopResponse,
+    Suggestions,
     WebSourceReference,
 )
 from routes.auth import CurrentUser
-from services import answer_export, app_settings, backup, problems, user_profile
+from agents.suggester import suggester
+from services import answer_export, app_settings, backup, problems, usage, user_profile
 from services.auth_service import User
 from services.conversation_store import StoredConversation, store
 from services.errors import ChatStopped, GeminiServiceError, NoDocumentsError, VectorStoreError
@@ -98,8 +100,11 @@ def _stopped_answer(request: ChatRequest, user: User) -> ChatMessageOut:
 
 def _answer(request: ChatRequest, user: User, stream: AnswerStream | None = None) -> ChatResponse:
     """Answer a question and save it. Shared by the plain and the streaming endpoint."""
-    with backup.when_needed():
-        return _answer_and_save(request, user, stream)
+    try:
+        with usage.counted(user), backup.when_needed():
+            return _answer_and_save(request, user, stream)
+    except usage.DailyLimitError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 def _answer_and_save(request: ChatRequest, user: User, stream: AnswerStream | None) -> ChatResponse:
@@ -568,6 +573,40 @@ def update_conversation(
     if conversation is None:
         raise HTTPException(status_code=404, detail="Conversation not found.")
     return _summary(conversation)
+
+
+_suggesting: set[str] = set()  # answers that questions are being made for
+
+
+@router.post(
+    "/chat/history/{conversation_id}/messages/{message_id}/suggestions", response_model=Suggestions
+)
+def suggest_questions(conversation_id: str, message_id: str, user: CurrentUser) -> Suggestions:
+    """What the user could ask next. Made once per answer, so it does not count as a request.
+    A failure gives no questions: they are only a help."""
+    conversation = store.get(conversation_id, user.id)
+    messages = conversation.messages if conversation else []
+    place = next((i for i, m in enumerate(messages) if m.id == message_id), 0)
+    if place == 0 or messages[place].role != "assistant":
+        raise HTTPException(status_code=404, detail="This answer no longer exists.")
+    answer, question = messages[place], messages[place - 1].content
+    if answer.suggestions is not None:
+        return Suggestions(questions=answer.suggestions)
+    with _running_lock:
+        if message_id in _suggesting or not answer.answered or answer.stopped:
+            return Suggestions(questions=[])
+        _suggesting.add(message_id)
+    try:
+        with backup.when_needed():
+            questions = suggester.suggest(question, answer)
+    except GeminiServiceError as exc:
+        logger.warning("Could not suggest questions: %s", exc)
+        questions = []
+    finally:
+        with _running_lock:
+            _suggesting.discard(message_id)
+    store.set_suggestions(conversation_id, message_id, questions)
+    return Suggestions(questions=questions)
 
 
 @router.put(

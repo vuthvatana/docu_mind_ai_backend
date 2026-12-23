@@ -6,17 +6,21 @@ Only the account named in ADMIN_USERNAME gets in. The app for it is in the admin
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, field_validator
 
+from config import settings
 from routes.auth import CurrentUser, NewAccount
 from routes.dashboard import PERIODS
-from routes.documents import _remove_document
-from schemas.admin import AdminInfo, AdminOverview, AdminUserList, SystemStatus
+from routes.documents import _remove_document, _to_info, save_upload, start_reindex
+from schemas.admin import AdminInfo, AdminOverview, AdminUserList, SharedDocuments, SystemStatus
+from schemas.documents import DocumentInfo, ReindexResponse
 from services import admin_stats, app_settings, auth_service, site_settings, user_profile
 from services.auth_service import AuthError, User
 from services.conversation_store import store
-from services.document_registry import registry
+from services.document_loader import FILE_TYPES
+from services.document_registry import SHARED, registry
+from services.errors import VectorStoreError
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +43,10 @@ class NewPassword(BaseModel):
 
 class AccountChange(BaseModel):
     disabled: bool
+
+
+class LimitChange(BaseModel):
+    daily_limit: int = Field(ge=0, le=10_000)
 
 
 class SignupChange(BaseModel):
@@ -86,6 +94,48 @@ def set_signup(change: SignupChange, admin: Admin) -> None:
     """Let anyone create an account, or nobody but the admin. Replaces ALLOW_SIGNUP."""
     site_settings.set_signup_allowed(change.allowed)
     logger.info("Admin: sign-up is %s", "open" if change.allowed else "closed")
+
+
+@router.put("/limit", status_code=204)
+def set_limit(change: LimitChange, admin: Admin) -> None:
+    """How many requests each user has in 24 hours. 0: no limit."""
+    site_settings.set_daily_limit(change.daily_limit)
+    logger.info("Admin: the daily limit is %s", change.daily_limit)
+
+
+@router.get("/documents", response_model=SharedDocuments)
+def list_shared(admin: Admin) -> SharedDocuments:
+    """The documents that everyone can ask about. Users' own documents are not listed."""
+    records = registry.list(SHARED)
+    return SharedDocuments(
+        documents=[_to_info(record) for record in records],
+        max_upload_mb=settings.max_upload_mb,
+        allowed_extensions=sorted(FILE_TYPES),
+        needs_reindex=any(r.status == "indexed" and not r.searchable_now for r in records),
+    )
+
+
+@router.post("/documents", response_model=DocumentInfo, status_code=202)
+async def share_document(
+    background_tasks: BackgroundTasks, admin: Admin, file: UploadFile = File(...)
+) -> DocumentInfo:
+    return await save_upload(file, SHARED, background_tasks)
+
+
+@router.post("/documents/reindex", response_model=ReindexResponse, status_code=202)
+def reindex_shared(background_tasks: BackgroundTasks, admin: Admin) -> ReindexResponse:
+    return start_reindex(SHARED, background_tasks)
+
+
+@router.delete("/documents/{document_id}", status_code=204)
+def delete_shared(document_id: str, admin: Admin) -> None:
+    record = registry.get(document_id, SHARED)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    try:
+        _remove_document(record)
+    except VectorStoreError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @router.post("/users", status_code=204)

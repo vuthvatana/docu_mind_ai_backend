@@ -23,7 +23,7 @@ from schemas.documents import (
 from routes.auth import CurrentUser
 from services import document_text, vector_store
 from services.document_loader import FILE_TYPES, check_contents
-from services.document_registry import DocumentRecord, registry
+from services.document_registry import SHARED, DocumentRecord, registry
 from services.errors import DocumentProcessingError, VectorStoreError
 from services.ingestion_service import process_document, reindex_documents
 
@@ -34,7 +34,8 @@ READ_CHUNK_BYTES = 1024 * 1024
 
 
 def _to_info(record: DocumentRecord) -> DocumentInfo:
-    return DocumentInfo(**record.model_dump(include=set(DocumentInfo.model_fields)))
+    fields = record.model_dump(include=set(DocumentInfo.model_fields) - {"shared"})
+    return DocumentInfo(**fields, shared=record.owner_id == SHARED)
 
 
 def _clean_folder(raw: str | None) -> str | None:
@@ -72,7 +73,7 @@ async def _read_limited(file: UploadFile) -> bytes:
 @router.get("/documents", response_model=DocumentListResponse)
 def list_documents(user: CurrentUser) -> DocumentListResponse:
     return DocumentListResponse(
-        documents=[_to_info(record) for record in registry.list(user.id)],
+        documents=[_to_info(record) for record in registry.readable(user.id)],
         max_upload_mb=settings.max_upload_mb,
         allowed_extensions=sorted(FILE_TYPES),
     )
@@ -88,6 +89,12 @@ async def upload_document(
 
     Returns 202 immediately; poll GET /api/documents to follow the status.
     """
+    return await save_upload(file, user.id, background_tasks)
+
+
+async def save_upload(
+    file: UploadFile, owner_id: str, background_tasks: BackgroundTasks
+) -> DocumentInfo:
     if not settings.llm_configured:
         raise HTTPException(
             status_code=503,
@@ -113,11 +120,11 @@ async def upload_document(
     content_hash = hashlib.sha256(data).hexdigest()
     for existing, message in (
         (
-            registry.find_by_hash(content_hash, user.id),
+            registry.find_by_hash(content_hash, owner_id),
             "This exact file is already uploaded as '{name}'.",
         ),
         (
-            registry.find_by_filename(filename, user.id),
+            registry.find_by_filename(filename, owner_id),
             "A different file named '{name}' is already uploaded. "
             "Delete it first or rename this file.",
         ),
@@ -136,7 +143,7 @@ async def upload_document(
 
     record = DocumentRecord(
         id=document_id,
-        owner_id=user.id,
+        owner_id=owner_id,
         filename=filename,
         file_type=file_type,
         size_bytes=len(data),
@@ -157,13 +164,17 @@ def reindex_all(background_tasks: BackgroundTasks, user: CurrentUser) -> Reindex
 
     This uses Gemini embedding quota again. Documents still processing are skipped.
     """
+    return start_reindex(user.id, background_tasks)
+
+
+def start_reindex(owner_id: str, background_tasks: BackgroundTasks) -> ReindexResponse:
     if not settings.llm_configured:
         raise HTTPException(
             status_code=503,
             detail="The Gemini API key is not configured. Add GEMINI_API_KEY to "
             "backend/.env and restart the backend.",
         )
-    ids = [record.id for record in registry.list(user.id) if record.status != "processing"]
+    ids = [record.id for record in registry.list(owner_id) if record.status != "processing"]
     if not ids:
         raise HTTPException(status_code=409, detail="There are no documents to re-index.")
     for document_id in ids:

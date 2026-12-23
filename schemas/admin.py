@@ -2,6 +2,8 @@
 
 from pydantic import BaseModel
 
+from schemas.documents import DocumentListResponse
+
 from schemas.dashboard import CountItem, DayCount, Outcome
 
 
@@ -28,6 +30,11 @@ class AdminOverview(BaseModel):
     llm_provider: str
     answer_model: str
     signup_allowed: bool
+    daily_limit: int  # requests per user in 24 hours; 0: no limit
+
+
+class SharedDocuments(DocumentListResponse):
+    needs_reindex: bool  # some were indexed with another model, so they cannot be searched
 
 
 class Problem(BaseModel):
@@ -62,6 +69,7 @@ class AdminUser(BaseModel):
     size_bytes: int
     chats: int
     questions: int
+    recent_requests: int  # in the last 24 hours, for the daily limit
 
 
 class AdminUserList(BaseModel):

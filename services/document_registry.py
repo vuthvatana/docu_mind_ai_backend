@@ -17,6 +17,9 @@ from schemas.documents import DocumentInfo
 from services.json_backup import set_aside_damaged
 
 
+SHARED = "shared"  # the owner of documents that the admin shares with everyone
+
+
 class DocumentRecord(DocumentInfo):
     """A DocumentInfo plus internal fields that are never sent to the browser."""
 
@@ -89,6 +92,15 @@ class DocumentRegistry:
         with self._lock:
             record = self._load().get(document_id)
             return record if record and owner_id in (None, record.owner_id) else None
+
+    # Shared documents can be read by everyone, but only changed in routes/admin.py.
+
+    def readable(self, user_id: str) -> list[DocumentRecord]:
+        """The user's own documents, then the shared ones."""
+        return [*self.list(user_id), *self.list(SHARED)]
+
+    def get_readable(self, document_id: str, user_id: str) -> DocumentRecord | None:
+        return self.get(document_id, user_id) or self.get(document_id, SHARED)
 
     def find_by_hash(self, content_hash: str, owner_id: str | None = None) -> DocumentRecord | None:
         return next((r for r in self.list(owner_id) if r.content_hash == content_hash), None)

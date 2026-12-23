@@ -244,6 +244,14 @@ class ConversationStore:
                     return True
             return False
 
+    def set_suggestions(self, conversation_id: str, message_id: str, questions: list[str]) -> None:
+        with self._lock:
+            conversation = self.get(conversation_id)
+            for message in conversation.messages if conversation else []:
+                if message.id == message_id:
+                    message.suggestions = questions
+                    self._save()
+
     def delete(self, conversation_id: str, owner_id: str | None = None) -> bool:
         with self._lock:
             if self.get(conversation_id, owner_id) is None:

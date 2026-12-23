@@ -45,7 +45,7 @@ vs.delete_document("d1"); ok("deleted chunks are gone", ks.search("zebras", ["d1
 
 # Combined: 30 chunks have the same meaning to the vector search; only the words differ.
 registry_rows = [pytypes.SimpleNamespace(id="d2", status="indexed", chunk_count=31, searchable_now=True)]
-rs.registry = pytypes.SimpleNamespace(list=lambda *a, **k: registry_rows)
+rs.registry = pytypes.SimpleNamespace(readable=lambda *a, **k: registry_rows)
 rs.embed_query = lambda text: VECTOR
 store("d2", [f"Part number ZZ-{n} is in stock." for n in range(100, 130)] + ["Unrelated ZZ-999 note."], [VECTOR] * 30 + [OTHER])
 found = rs.retrieve("Where is ZZ-999?", 3)

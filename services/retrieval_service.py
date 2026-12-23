@@ -2,7 +2,7 @@
 
 from config import on_backup, settings
 from services import app_settings, keyword_search, reranker, vector_store
-from services.document_registry import registry
+from services.document_registry import SHARED, registry
 from services.embedding_service import embed_query
 from services.errors import NoDocumentsError
 from services.vector_store import RetrievedChunk
@@ -22,15 +22,19 @@ def retrieve(
     With RERANK, the model then picks from the best candidates those that answer it.
 
     `top_k` defaults to the value saved in Settings. `document_ids` limits the
-    search to those documents. Only documents of `owner_id` that the registry lists as
-    usable are searched, so leftover chunks of failed or unknown documents are never used.
+    search to those documents. Only documents of `owner_id` and shared ones that the
+    registry lists as usable are searched, so leftover chunks of failed or unknown documents are never used.
     """
-    indexed = [r for r in registry.list(owner_id) if r.status != "failed" and r.chunk_count > 0]
+    indexed = [r for r in registry.readable(owner_id) if r.status != "failed" and r.chunk_count > 0]
     if document_ids:
         indexed = [r for r in indexed if r.id in document_ids]
     if not indexed:
         return []
     searchable = [r.id for r in indexed if r.searchable_now]
+    if not searchable and all(r.owner_id == SHARED for r in indexed):
+        raise NoDocumentsError(
+            "The shared documents cannot be searched now. Ask the admin to re-index them."
+        )
     if not searchable:
         raise NoDocumentsError(
             "Your documents were indexed with a different embedding model, so they cannot be "

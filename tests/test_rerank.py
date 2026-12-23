@@ -76,7 +76,7 @@ finally:
 
 # ---------- inside the search ----------
 record = pytypes.SimpleNamespace(id="d1", status="indexed", chunk_count=20, searchable_now=True)
-rs.registry = pytypes.SimpleNamespace(list=lambda owner: [record])
+rs.registry = pytypes.SimpleNamespace(readable=lambda owner: [record])
 rs.embed_query = lambda text: [0.0]
 by_meaning = [chunk(n) for n in range(1, 21)]
 by_words = [chunk(n) for n in range(20, 0, -1)]

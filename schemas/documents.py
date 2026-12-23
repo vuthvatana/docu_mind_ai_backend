@@ -20,6 +20,7 @@ class DocumentInfo(BaseModel):
     uploaded_at: str  # ISO 8601, UTC
     error: str | None = None
     folder: str | None = None  # the folder it is in; None: not in a folder
+    shared: bool = False  # from the admin, for everyone
 
 
 FOLDER_MAX_CHARS = 60

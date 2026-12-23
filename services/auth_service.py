@@ -55,7 +55,7 @@ class Account:
 
 
 @contextmanager
-def _database() -> Iterator[sqlite3.Connection]:
+def database() -> Iterator[sqlite3.Connection]:
     """Open the database for one transaction. Closes it again, which `with connection` does not."""
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(settings.data_dir / "users.db", timeout=10)
@@ -70,6 +70,9 @@ def _database() -> Iterator[sqlite3.Connection]:
                 token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at REAL NOT NULL
             );
             CREATE TABLE IF NOT EXISTS disabled_users (user_id TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS requests (
+                id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, at REAL NOT NULL
+            );
             """
         )
         with connection:
@@ -157,7 +160,7 @@ def create_user(username: str, password: str) -> tuple[User, bool]:
     user = User(uuid.uuid4().hex, username)
     hashed = hash_password(password)
     try:
-        with _database() as db:
+        with database() as db:
             db.execute(
                 "INSERT INTO users VALUES (?, ?, ?, ?, ?)",
                 (user.id, _name_key(username), username, hashed, time.time()),
@@ -171,7 +174,7 @@ def create_user(username: str, password: str) -> tuple[User, bool]:
 def sign_in(username: str, password: str, address: str = "") -> User:
     key = (_name_key(username), address)
     _check_allowed(key)
-    with _database() as db:
+    with database() as db:
         row = db.execute(
             "SELECT id, username, password FROM users WHERE name_key = ?", (key[0],)
         ).fetchone()
@@ -187,19 +190,19 @@ def sign_in(username: str, password: str, address: str = "") -> User:
 def set_password(user_id: str, password: str) -> None:
     """Change a password and sign out everywhere."""
     hashed = hash_password(password)
-    with _database() as db:
+    with database() as db:
         db.execute("UPDATE users SET password = ? WHERE id = ?", (hashed, user_id))
         db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
 
 
 def list_users() -> list[User]:
-    with _database() as db:
+    with database() as db:
         return [User(*row) for row in db.execute("SELECT id, username FROM users ORDER BY created_at")]
 
 
 def find_user(username: str) -> User | None:
     key = _name_key(username)
-    with _database() as db:
+    with database() as db:
         row = db.execute("SELECT id, username FROM users WHERE name_key = ?", (key,)).fetchone()
     return User(*row) if row else None
 
@@ -217,7 +220,7 @@ def is_admin(user: User) -> bool:
 
 
 def list_accounts() -> list[Account]:
-    with _database() as db:
+    with database() as db:
         rows = db.execute(
             "SELECT id, username, created_at, id IN (SELECT user_id FROM disabled_users) "
             "FROM users ORDER BY created_at"
@@ -226,14 +229,14 @@ def list_accounts() -> list[Account]:
 
 
 def is_disabled(user_id: str) -> bool:
-    with _database() as db:
+    with database() as db:
         row = db.execute("SELECT 1 FROM disabled_users WHERE user_id = ?", (user_id,)).fetchone()
     return row is not None
 
 
 def set_disabled(user_id: str, disabled: bool) -> None:
     """A disabled account keeps its data, but is signed out everywhere and cannot sign in."""
-    with _database() as db:
+    with database() as db:
         if disabled:
             db.execute("INSERT OR IGNORE INTO disabled_users VALUES (?)", (user_id,))
             db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
@@ -243,8 +246,8 @@ def set_disabled(user_id: str, disabled: bool) -> None:
 
 def delete_user(user_id: str) -> None:
     """Remove the account itself. Its documents and chats are removed by routes/admin.py."""
-    with _database() as db:
-        for table, column in (("sessions", "user_id"), ("disabled_users", "user_id"), ("users", "id")):
+    with database() as db:
+        for table, column in (("sessions", "user_id"), ("disabled_users", "user_id"), ("requests", "user_id"), ("users", "id")):
             db.execute(f"DELETE FROM {table} WHERE {column} = ?", (user_id,))
 
 
@@ -259,7 +262,7 @@ def start_session(user: User) -> str:
     """Return the token to put in the cookie."""
     token = secrets.token_urlsafe(32)
     now = time.time()
-    with _database() as db:
+    with database() as db:
         db.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
         db.execute(
             "INSERT INTO sessions VALUES (?, ?, ?)",
@@ -271,7 +274,7 @@ def start_session(user: User) -> str:
 def session_user(token: str | None) -> User | None:
     if not token:
         return None
-    with _database() as db:
+    with database() as db:
         row = db.execute(
             "SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id "
             "WHERE s.token_hash = ? AND s.expires_at > ? "
@@ -283,5 +286,5 @@ def session_user(token: str | None) -> User | None:
 
 def end_session(token: str | None) -> None:
     if token:
-        with _database() as db:
+        with database() as db:
             db.execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),))
