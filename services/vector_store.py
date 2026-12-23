@@ -28,7 +28,7 @@ _revisions: Counter[str] = Counter()
 def _collection_name() -> str:
     """Vectors from different embedding models cannot be mixed, so each has its own collection.
     Gemini keeps the original name, so existing indexes stay valid."""
-    if not settings.use_ollama:
+    if not settings.embeds_with_ollama:
         return COLLECTION_NAME
     slug = "".join(c if c.isalnum() else "_" for c in settings.ollama_embedding_model)
     return f"{COLLECTION_NAME}_ollama_{slug}"[:63]

@@ -30,6 +30,27 @@ class AdminOverview(BaseModel):
     signup_allowed: bool
 
 
+class Problem(BaseModel):
+    at: str
+    where: str
+    message: str
+    count: int  # how often in a row
+
+
+class SystemStatus(BaseModel):
+    llm_provider: str
+    answer_model: str
+    embedding_model: str
+    ollama_reachable: bool | None = None  # None: Ollama is not used
+    ollama_version: str = ""
+    ollama_ms: int | None = None
+    missing_models: list[str] = []
+    gemini_configured: bool
+    gemini_backup: bool
+    started_at: str
+    problems: list[Problem]  # since the start, the newest first
+
+
 class AdminUser(BaseModel):
     id: str
     username: str

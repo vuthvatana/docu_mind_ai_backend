@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from config import settings
-from services import app_settings, auth_service
+from services import app_settings, auth_service, site_settings
 from services.auth_service import LOCAL_USER, LOCAL_USER_ID, AuthError, User
 from services.conversation_store import store
 from services.document_registry import registry
@@ -70,7 +70,7 @@ class AuthStatus(BaseModel):
 def _status(user: User | None) -> AuthStatus:
     return AuthStatus(
         auth_enabled=settings.auth_enabled,
-        signup_allowed=settings.allow_signup,
+        signup_allowed=site_settings.signup_allowed(),
         username=user.username if user else None,
     )
 
@@ -106,7 +106,7 @@ def who_am_i(request: Request) -> AuthStatus:
 @router.post("/signup", response_model=AuthStatus, status_code=201)
 def sign_up(account: NewAccount, request: Request, response: Response) -> AuthStatus:
     _require_accounts()
-    if not settings.allow_signup:
+    if not site_settings.signup_allowed():
         raise HTTPException(status_code=403, detail="New accounts cannot be created here.")
     try:
         user, first = auth_service.sign_up(

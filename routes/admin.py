@@ -12,9 +12,9 @@ from pydantic import BaseModel, Field, field_validator
 from routes.auth import CurrentUser, NewAccount
 from routes.dashboard import PERIODS
 from routes.documents import _remove_document
-from schemas.admin import AdminInfo, AdminOverview, AdminUserList
-from services import admin_stats, app_settings, auth_service, user_profile
-from services.auth_service import User
+from schemas.admin import AdminInfo, AdminOverview, AdminUserList, SystemStatus
+from services import admin_stats, app_settings, auth_service, site_settings, user_profile
+from services.auth_service import AuthError, User
 from services.conversation_store import store
 from services.document_registry import registry
 
@@ -39,6 +39,10 @@ class NewPassword(BaseModel):
 
 class AccountChange(BaseModel):
     disabled: bool
+
+
+class SignupChange(BaseModel):
+    allowed: bool
 
 
 def _other_account(user_id: str, admin: User) -> User:
@@ -70,6 +74,28 @@ def get_overview(
 @router.get("/users", response_model=AdminUserList)
 def list_users(admin: Admin) -> AdminUserList:
     return AdminUserList(users=admin_stats.users())
+
+
+@router.get("/status", response_model=SystemStatus)
+def get_status(admin: Admin) -> SystemStatus:
+    return admin_stats.status()
+
+
+@router.put("/signup", status_code=204)
+def set_signup(change: SignupChange, admin: Admin) -> None:
+    """Let anyone create an account, or nobody but the admin. Replaces ALLOW_SIGNUP."""
+    site_settings.set_signup_allowed(change.allowed)
+    logger.info("Admin: sign-up is %s", "open" if change.allowed else "closed")
+
+
+@router.post("/users", status_code=204)
+def create_account(account: NewAccount, admin: Admin) -> None:
+    """Make an account for someone, also while sign-up is closed."""
+    try:
+        user, _ = auth_service.create_user(account.username, account.password)
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    logger.info("Admin: created account %s", user.id)
 
 
 @router.post("/users/{user_id}/password", status_code=204)

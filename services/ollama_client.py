@@ -34,6 +34,17 @@ def _proxy() -> str | None:
     return settings.ollama_proxy.strip() or None
 
 
+def version() -> str:
+    """The version of Ollama. Raises httpx.HTTPError if it cannot be reached."""
+    reply = httpx.get(_url("/api/version"), timeout=4, proxy=_proxy()).raise_for_status()
+    return str(reply.json().get("version", ""))
+
+
+def installed_models() -> set[str]:
+    reply = httpx.get(_url("/api/tags"), timeout=4, proxy=_proxy()).raise_for_status()
+    return {str(model.get("name", "")) for model in reply.json().get("models") or []}
+
+
 def _model_missing(response: httpx.Response) -> str | None:
     """The model name, if Ollama says it has not been downloaded."""
     if response.status_code != 404:

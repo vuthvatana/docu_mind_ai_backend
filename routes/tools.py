@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from routes.auth import CurrentUser
-from services import document_tools
+from services import backup, document_tools
 from services.auth_service import User
 from services.document_registry import DocumentRecord, registry
 from services.document_tools import Language, QuizQuestion
@@ -56,7 +56,8 @@ def _document(document_id: str, user: User) -> DocumentRecord:
 @contextmanager
 def _readable_errors() -> Iterator[None]:
     try:
-        yield
+        with backup.when_needed():
+            yield
     except GeminiServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except DocumentProcessingError as exc:

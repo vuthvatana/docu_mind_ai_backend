@@ -5,6 +5,7 @@ Business logic should import `settings` from here instead of reading
 os.environ directly, so configuration stays in one place.
 """
 
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Literal
 
@@ -12,6 +13,9 @@ from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent
+
+# True while Gemini does the work of an Ollama that cannot be reached (services/backup.py).
+on_backup: ContextVar[bool] = ContextVar("on_backup", default=False)
 
 
 class Settings(BaseSettings):
@@ -38,6 +42,10 @@ class Settings(BaseSettings):
     ollama_timeout_seconds: int = 300  # local models on a laptop can be slow
     ollama_keep_alive: str = "30m"  # how long Ollama keeps the model in memory
     ollama_think: bool = False  # let "thinking" models reason first: better, but much slower
+
+    # With LLM_PROVIDER=ollama: Gemini answers while Ollama cannot be reached. Questions and
+    # passages then go to Google, so it must be switched on (needs GEMINI_API_KEY).
+    gemini_backup: bool = False
 
     # Gemini (used when LLM_PROVIDER=gemini)
     gemini_api_key: str = ""
@@ -146,6 +154,12 @@ class Settings(BaseSettings):
 
     @property
     def use_ollama(self) -> bool:
+        """Ollama writes the answers. False while Gemini stands in for it."""
+        return self.llm_provider == "ollama" and not on_backup.get()
+
+    @property
+    def embeds_with_ollama(self) -> bool:
+        """The search index is made with Ollama. This does not change during a backup."""
         return self.llm_provider == "ollama"
 
     @property
@@ -164,12 +178,12 @@ class Settings(BaseSettings):
 
     @property
     def active_embedding_model(self) -> str:
-        return self.ollama_embedding_model if self.use_ollama else self.embedding_model
+        return self.ollama_embedding_model if self.embeds_with_ollama else self.embedding_model
 
     @property
     def active_embedding_dimensions(self) -> int:
         """0 means the model's own size (Ollama models cannot shorten their vectors)."""
-        return 0 if self.use_ollama else self.embedding_dimensions
+        return 0 if self.embeds_with_ollama else self.embedding_dimensions
 
     @property
     def ocr_available(self) -> bool:

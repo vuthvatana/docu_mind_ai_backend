@@ -1,5 +1,6 @@
 """Chat endpoints: ask questions, and manage saved conversations."""
 
+import contextvars
 import json
 import logging
 import queue
@@ -15,7 +16,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
 
-from config import settings
+from config import on_backup, settings
 from schemas.chat import (
     ChatMessageOut,
     ChatRequest,
@@ -33,7 +34,7 @@ from schemas.chat import (
     WebSourceReference,
 )
 from routes.auth import CurrentUser
-from services import answer_export, app_settings, user_profile
+from services import answer_export, app_settings, backup, problems, user_profile
 from services.auth_service import User
 from services.conversation_store import StoredConversation, store
 from services.errors import ChatStopped, GeminiServiceError, NoDocumentsError, VectorStoreError
@@ -97,6 +98,11 @@ def _stopped_answer(request: ChatRequest, user: User) -> ChatMessageOut:
 
 def _answer(request: ChatRequest, user: User, stream: AnswerStream | None = None) -> ChatResponse:
     """Answer a question and save it. Shared by the plain and the streaming endpoint."""
+    with backup.when_needed():
+        return _answer_and_save(request, user, stream)
+
+
+def _answer_and_save(request: ChatRequest, user: User, stream: AnswerStream | None) -> ChatResponse:
     prefix = None
     if request.resume:
         stopped = _stopped_answer(request, user)
@@ -169,10 +175,13 @@ def _answer(request: ChatRequest, user: User, stream: AnswerStream | None = None
     except NoDocumentsError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except GeminiServiceError as exc:
+        backup.forget()  # Ollama may have just gone away: check before the next question
+        problems.add("Chat", str(exc)[:300])
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except VectorStoreError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
+    by_backup = on_backup.get() and not (wanted and wanted.only_file)  # no model made that
     # The message as a correct sentence: shown above the answer, and the title of its file.
     understood = result.question or (result.search_query if request.mode == "documents" else None)
 
@@ -196,6 +205,7 @@ def _answer(request: ChatRequest, user: User, stream: AnswerStream | None = None
         web_sources=web_sources,
         stopped=result.stopped,
         file=offer,
+        backup=by_backup,
         created_at=datetime.now(timezone.utc).isoformat(),
     )
 
@@ -226,6 +236,7 @@ def _answer(request: ChatRequest, user: User, stream: AnswerStream | None = None
         web_sources=web_sources,
         stopped=result.stopped,
         file=offer,
+        backup=by_backup,
         model=result.model or _model_name(result.origin),
     )
 
@@ -251,7 +262,9 @@ def _correct_in_background(
         except Exception:
             logger.exception("Could not correct the message")
 
-    thread = threading.Thread(target=work, daemon=True)
+    # A new thread does not know by itself that Gemini stands in for Ollama.
+    context = contextvars.copy_context()
+    thread = threading.Thread(target=context.run, args=(work,), daemon=True)
     thread.start()
 
     def result() -> str | None:

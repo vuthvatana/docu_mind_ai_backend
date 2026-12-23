@@ -4,12 +4,15 @@ Counts and dates only. The admin does not get file names, chat titles, questions
 """
 
 import shutil
+import time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
+import httpx
+
 from config import settings
-from schemas.admin import AdminOverview, AdminUser
-from services import auth_service, dashboard
+from schemas.admin import AdminOverview, AdminUser, SystemStatus
+from services import auth_service, dashboard, ollama_client, problems, site_settings
 from services.auth_service import User
 from services.conversation_store import store
 from services.document_registry import registry
@@ -54,6 +57,32 @@ def users() -> list[AdminUser]:
     ]
 
 
+def status() -> SystemStatus:
+    """Whether the AI can be reached right now, and the latest problems."""
+    result = SystemStatus(
+        llm_provider=settings.llm_provider,
+        answer_model=settings.answer_model,
+        embedding_model=settings.active_embedding_model,
+        gemini_configured=settings.gemini_configured,
+        gemini_backup=settings.gemini_backup,
+        started_at=problems.started_at,
+        problems=problems.recent(),
+    )
+    if settings.embeds_with_ollama:
+        started = time.monotonic()
+        try:
+            result.ollama_version = ollama_client.version()
+            result.ollama_ms = round((time.monotonic() - started) * 1000)
+            result.ollama_reachable = True
+            installed = ollama_client.installed_models()
+            wanted = [settings.ollama_model, settings.ollama_embedding_model]
+            # "bge-m3" and "bge-m3:latest" are the same model.
+            result.missing_models = [m for m in wanted if not {m, f"{m}:latest"} & installed]
+        except (httpx.HTTPError, ValueError):
+            result.ollama_reachable = result.ollama_reachable or False
+    return result
+
+
 def overview(days: int, utc_offset_minutes: int) -> AdminOverview:
     everyone = users()
     figures = dashboard.build(None, days, utc_offset_minutes)
@@ -77,5 +106,5 @@ def overview(days: int, utc_offset_minutes: int) -> AdminOverview:
         disk_total_bytes=disk.total,
         llm_provider=settings.llm_provider,
         answer_model=settings.answer_model,
-        signup_allowed=settings.allow_signup,
+        signup_allowed=site_settings.signup_allowed(),
     )

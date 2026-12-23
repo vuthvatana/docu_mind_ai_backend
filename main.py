@@ -13,9 +13,11 @@ import logging
 
 from config import settings
 from routes import admin, auth, chat, dashboard, documents, health, profile, settings as settings_routes, tools
+from services import problems
 from services.ingestion_service import recover_interrupted
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(name)s: %(message)s")
+logging.getLogger().addHandler(problems.Handler())  # for the admin dashboard
 if not settings.log_questions:
     # These log every address they open, and a web search has the question in its address.
     for name in ("httpx", "httpx2"):

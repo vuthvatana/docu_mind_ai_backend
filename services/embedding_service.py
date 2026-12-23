@@ -26,7 +26,7 @@ def _embed_batch(texts: list[str], task_type: str, background: bool) -> list[lis
 
     `background` work waits longer for a rate limit to reset than a user's question does.
     """
-    if settings.use_ollama:
+    if settings.embeds_with_ollama:
         vectors = ollama_client.embed(texts, EmbeddingError, timeout=None if background else QUERY_TIMEOUT_SECONDS)
         if len(vectors) != len(texts) or any(not vector for vector in vectors):
             raise EmbeddingError("Ollama returned an unexpected number of embeddings.")
@@ -68,7 +68,7 @@ def embed_documents(
     vectors: list[list[float]] = []
     size = settings.embedding_batch_size
     for start in range(0, len(texts), size):
-        if start and settings.embedding_batch_delay and not settings.use_ollama:
+        if start and settings.embedding_batch_delay and not settings.embeds_with_ollama:
             time.sleep(settings.embedding_batch_delay)  # spread the load over the minute
         vectors.extend(
             _embed_batch(texts[start : start + size], "RETRIEVAL_DOCUMENT", background=True)

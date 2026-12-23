@@ -146,6 +146,11 @@ def _limit_signups(address: str) -> None:
 def sign_up(username: str, password: str, address: str = "") -> tuple[User, bool]:
     """Create an account. The second value is True for the very first one."""
     _limit_signups(address)
+    return create_user(username, password)
+
+
+def create_user(username: str, password: str) -> tuple[User, bool]:
+    """Like `sign_up`, without the limit: for accounts that the admin makes."""
     if _is_admin_name(username):
         # Otherwise a stranger could become the admin by taking the name first.
         raise AuthError("This username is already taken.", 409)

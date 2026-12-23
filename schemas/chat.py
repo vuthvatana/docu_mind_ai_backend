@@ -73,6 +73,7 @@ class ChatResponse(BaseModel):
     web_sources: list[WebSourceReference] = []  # pages a web answer cites
     stopped: bool = False  # the user pressed Stop: `answer` is the part written until then
     file: FileOffer | None = None
+    backup: bool = False  # Gemini answered, because Ollama could not be reached
     model: str
 
 
@@ -92,6 +93,7 @@ class ChatMessageOut(BaseModel):
     stopped: bool = False
     feedback: Literal["up", "down"] | None = None  # the user's rating of an answer
     file: FileOffer | None = None
+    backup: bool = False  # Gemini answered, because Ollama could not be reached
     created_at: str
 
 
