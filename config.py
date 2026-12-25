@@ -87,6 +87,11 @@ class Settings(BaseSettings):
 
     # Uploads
     max_upload_mb: int = 20
+    indexing_workers: int = 2  # documents indexed at the same time; the others wait their turn
+    # Per account, 0: no limit. They do not apply to the admin, or when accounts are off.
+    max_documents_per_user: int = 100
+    max_storage_mb_per_user: int = 500
+    daily_uploads: int = 100  # in 24 hours; re-indexing everything counts as one
 
     # CORS (comma-separated)
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
@@ -118,6 +123,10 @@ class Settings(BaseSettings):
             raise ValueError("EMBEDDING_BATCH_DELAY must be 0 or more")
         if self.signups_per_hour < 1:
             raise ValueError("SIGNUPS_PER_HOUR must be at least 1 (use ALLOW_SIGNUP=false to close)")
+        if not 1 <= self.indexing_workers <= 16:
+            raise ValueError("INDEXING_WORKERS must be between 1 and 16")
+        if min(self.max_documents_per_user, self.max_storage_mb_per_user, self.daily_uploads) < 0:
+            raise ValueError("The upload limits per user must be 0 (no limit) or more")
         if not 1 <= self.rerank_candidates <= 30:
             raise ValueError("RERANK_CANDIDATES must be between 1 and 30")
         if self.gemini_timeout_seconds < 10:  # the API rejects shorter deadlines

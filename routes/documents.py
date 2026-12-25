@@ -3,10 +3,12 @@
 import hashlib
 import re
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, HTTPException, UploadFile
 
 from config import settings
 from schemas.documents import (
@@ -21,11 +23,12 @@ from schemas.documents import (
     ReindexResponse,
 )
 from routes.auth import CurrentUser
-from services import document_text, vector_store
+from services import document_text, usage, vector_store
+from services.auth_service import User
 from services.document_loader import FILE_TYPES, check_contents
 from services.document_registry import SHARED, DocumentRecord, registry
 from services.errors import DocumentProcessingError, VectorStoreError
-from services.ingestion_service import process_document, reindex_documents
+from services.indexing_queue import queue
 
 router = APIRouter(tags=["documents"])
 
@@ -80,21 +83,48 @@ def list_documents(user: CurrentUser) -> DocumentListResponse:
 
 
 @router.post("/documents/upload", response_model=DocumentInfo, status_code=202)
-async def upload_document(
-    background_tasks: BackgroundTasks,
-    user: CurrentUser,
-    file: UploadFile = File(...),
-) -> DocumentInfo:
+async def upload_document(user: CurrentUser, file: UploadFile = File(...)) -> DocumentInfo:
     """Validate and save a file, then index it in the background.
 
     Returns 202 immediately; poll GET /api/documents to follow the status.
     """
-    return await save_upload(file, user.id, background_tasks)
+    return await save_upload(file, user.id, user)
 
 
-async def save_upload(
-    file: UploadFile, owner_id: str, background_tasks: BackgroundTasks
-) -> DocumentInfo:
+def _check_room(user: User, size: int) -> None:
+    """Refuse a file that would take the account over its number of documents or its storage."""
+    if not usage.is_limited(user):
+        return
+    records = registry.list(user.id)
+    most = settings.max_documents_per_user
+    if most and len(records) >= most:
+        raise HTTPException(
+            status_code=409,
+            detail=f"You can have at most {most} documents. Delete one you no longer need first.",
+        )
+    most_mb = settings.max_storage_mb_per_user
+    if most_mb and sum(r.size_bytes for r in records) + size > most_mb * 1024 * 1024:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Your documents can take up to {most_mb} MB together. Delete some first.",
+        )
+
+
+@contextmanager
+def _one_upload(user: User | None) -> Iterator[None]:
+    """Counts towards the daily uploads. None: files the admin shares are not counted."""
+    if user is None:
+        yield
+        return
+    try:
+        with usage.upload_counted(user):
+            yield
+    except usage.DailyLimitError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+async def save_upload(file: UploadFile, owner_id: str, user: User | None = None) -> DocumentInfo:
+    """Save a file and index it later. With `user`, the limits of that account apply."""
     if not settings.llm_configured:
         raise HTTPException(
             status_code=503,
@@ -136,10 +166,10 @@ async def save_upload(
         else:
             raise HTTPException(status_code=409, detail=message.format(name=existing.filename))
 
+    if user:
+        _check_room(user, len(data))
     document_id = uuid.uuid4().hex
     stored_filename = f"{document_id}{extension}"
-    settings.ensure_directories()
-    (settings.upload_dir / stored_filename).write_bytes(data)
 
     record = DocumentRecord(
         id=document_id,
@@ -153,21 +183,24 @@ async def save_upload(
         content_hash=content_hash,
         stored_filename=stored_filename,
     )
-    registry.add(record)
-    background_tasks.add_task(process_document, document_id)
+    with _one_upload(user):
+        settings.ensure_directories()
+        (settings.upload_dir / stored_filename).write_bytes(data)
+        registry.add(record)
+    queue.add(owner_id, [document_id])
     return _to_info(record)
 
 
 @router.post("/documents/reindex", response_model=ReindexResponse, status_code=202)
-def reindex_all(background_tasks: BackgroundTasks, user: CurrentUser) -> ReindexResponse:
+def reindex_all(user: CurrentUser) -> ReindexResponse:
     """Re-read and re-embed every document with the current chunk settings.
 
     This uses Gemini embedding quota again. Documents still processing are skipped.
     """
-    return start_reindex(user.id, background_tasks)
+    return start_reindex(user.id, user)
 
 
-def start_reindex(owner_id: str, background_tasks: BackgroundTasks) -> ReindexResponse:
+def start_reindex(owner_id: str, user: User | None = None) -> ReindexResponse:
     if not settings.llm_configured:
         raise HTTPException(
             status_code=503,
@@ -177,9 +210,10 @@ def start_reindex(owner_id: str, background_tasks: BackgroundTasks) -> ReindexRe
     ids = [record.id for record in registry.list(owner_id) if record.status != "processing"]
     if not ids:
         raise HTTPException(status_code=409, detail="There are no documents to re-index.")
-    for document_id in ids:
-        registry.update(document_id, status="processing", progress=0, error=None)
-    background_tasks.add_task(reindex_documents, ids)
+    with _one_upload(user):
+        for document_id in ids:
+            registry.update(document_id, status="processing", progress=0, error=None)
+    queue.add(owner_id, ids)
     return ReindexResponse(started=len(ids))
 
 

@@ -15,6 +15,7 @@ from services.document_registry import registry
 router = APIRouter(prefix="/auth", tags=["accounts"])
 
 COOKIE = "documind_session"
+DEVICE_COOKIE = "documind_device"  # kept after signing out; see auth_service.remember_device
 
 
 def current_user(request: Request) -> User:
@@ -75,7 +76,21 @@ def _status(user: User | None) -> AuthStatus:
     )
 
 
-def _start_session(response: Response, user: User) -> AuthStatus:
+def _remember_device(request: Request, response: Response, user: User) -> None:
+    token = auth_service.remember_device(user, request.cookies.get(DEVICE_COOKIE))
+    if token:
+        response.set_cookie(
+            DEVICE_COOKIE,
+            token,
+            max_age=auth_service.DEVICE_SECONDS,
+            httponly=True,
+            samesite="lax",
+            secure=settings.cookie_secure,
+        )
+
+
+def _start_session(request: Request, response: Response, user: User) -> AuthStatus:
+    _remember_device(request, response, user)
     response.set_cookie(
         COOKIE,
         auth_service.start_session(user),
@@ -97,10 +112,13 @@ def _address(request: Request) -> str:
 
 
 @router.get("/me", response_model=AuthStatus)
-def who_am_i(request: Request) -> AuthStatus:
+def who_am_i(request: Request, response: Response) -> AuthStatus:
     if not settings.auth_enabled:
         return _status(LOCAL_USER)
-    return _status(auth_service.session_user(request.cookies.get(COOKIE)))
+    user = auth_service.session_user(request.cookies.get(COOKIE))
+    if user:  # also those who signed in before devices were remembered
+        _remember_device(request, response, user)
+    return _status(user)
 
 
 @router.post("/signup", response_model=AuthStatus, status_code=201)
@@ -119,7 +137,7 @@ def sign_up(account: NewAccount, request: Request, response: Response) -> AuthSt
         registry.change_owner(LOCAL_USER_ID, user.id)
         store.change_owner(LOCAL_USER_ID, user.id)
         app_settings.copy(LOCAL_USER_ID, user.id)
-    return _start_session(response, user)
+    return _start_session(request, response, user)
 
 
 @router.post("/login", response_model=AuthStatus)
@@ -127,11 +145,14 @@ def sign_in(credentials: Credentials, request: Request, response: Response) -> A
     _require_accounts()
     try:
         user = auth_service.sign_in(
-            credentials.username.strip(), credentials.password, _address(request)
+            credentials.username.strip(),
+            credentials.password,
+            _address(request),
+            request.cookies.get(DEVICE_COOKIE),
         )
     except AuthError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    return _start_session(response, user)
+    return _start_session(request, response, user)
 
 
 @router.post("/logout", status_code=204)
@@ -147,11 +168,16 @@ def change_password(
     """Change the password. Other devices are signed out; this one stays signed in."""
     _require_accounts()
     try:
-        auth_service.sign_in(user.username, change.current_password, _address(request))
+        auth_service.sign_in(
+            user.username,
+            change.current_password,
+            _address(request),
+            request.cookies.get(DEVICE_COOKIE),
+        )
     except AuthError as exc:
         # 400, not 401: the user is still signed in.
         detail = "The current password is wrong." if exc.status_code == 401 else str(exc)
         code = 400 if exc.status_code == 401 else exc.status_code
         raise HTTPException(status_code=code, detail=detail) from exc
     auth_service.set_password(user.id, change.new_password)
-    return _start_session(response, user)
+    return _start_session(request, response, user)

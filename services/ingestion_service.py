@@ -86,12 +86,6 @@ def process_document(document_id: str) -> None:
         _fail(document_id, "Something went wrong while processing this file.", old_index_intact)
 
 
-def reindex_documents(document_ids: list[str]) -> None:
-    """Process several documents one after another (used by the re-index button)."""
-    for document_id in document_ids:
-        process_document(document_id)
-
-
 def recover_interrupted() -> None:
     """Clean up documents left in 'processing' by a crash or restart (runs at startup).
 

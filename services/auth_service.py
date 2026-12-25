@@ -22,6 +22,7 @@ from config import settings
 LOCAL_USER_ID = "local"
 
 SESSION_SECONDS = 30 * 24 * 3600
+DEVICE_SECONDS = 365 * 24 * 3600
 MAX_FAILURES = 5  # wrong passwords in a row before a pause
 PAUSE_SECONDS = 60
 _SCRYPT = {"n": 2**15, "r": 8, "p": 1, "maxmem": 64 * 1024 * 1024}
@@ -73,6 +74,12 @@ def database() -> Iterator[sqlite3.Connection]:
             CREATE TABLE IF NOT EXISTS requests (
                 id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, at REAL NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS uploads (
+                id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS devices (
+                token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at REAL NOT NULL
+            );
             """
         )
         with connection:
@@ -106,7 +113,11 @@ def _name_key(username: str) -> str:
 
 # --- limiting guesses ------------------------------------------------------
 
-_failures: dict[tuple[str, str], tuple[int, float]] = {}  # (name, address) -> (count, last time)
+# Wrong passwords are counted per name and address. A browser that has signed in to the account
+# before has a count of its own: otherwise a stranger could keep the owner out by guessing, as
+# behind a proxy all visitors have the same address. (The headers in which a proxy passes on the
+# real address are not used, because a visitor may be able to send them too.)
+_failures: dict[tuple[str, str], tuple[int, float]] = {}  # (name, from where) -> (count, last time)
 _failures_lock = threading.Lock()
 
 
@@ -171,8 +182,11 @@ def create_user(username: str, password: str) -> tuple[User, bool]:
     return user, first
 
 
-def sign_in(username: str, password: str, address: str = "") -> User:
-    key = (_name_key(username), address)
+def sign_in(username: str, password: str, address: str = "", device: str | None = None) -> User:
+    """`device` is the token of a browser that has signed in before (see `remember_device`)."""
+    name = _name_key(username)
+    known = _device_owner(device) == name
+    key = (name, f"device {_token_hash(device)}" if device and known else address)
     _check_allowed(key)
     with database() as db:
         row = db.execute(
@@ -247,7 +261,7 @@ def set_disabled(user_id: str, disabled: bool) -> None:
 def delete_user(user_id: str) -> None:
     """Remove the account itself. Its documents and chats are removed by routes/admin.py."""
     with database() as db:
-        for table, column in (("sessions", "user_id"), ("disabled_users", "user_id"), ("requests", "user_id"), ("users", "id")):
+        for table, column in (("sessions", "user_id"), ("disabled_users", "user_id"), ("requests", "user_id"), ("uploads", "user_id"), ("devices", "user_id"), ("users", "id")):
             db.execute(f"DELETE FROM {table} WHERE {column} = ?", (user_id,))
 
 
@@ -269,6 +283,35 @@ def start_session(user: User) -> str:
             (_token_hash(token), user.id, now + SESSION_SECONDS),
         )
     return token
+
+
+def _device_owner(token: str | None) -> str | None:
+    """The name key of the account that this browser signed in to before."""
+    if not token:
+        return None
+    with database() as db:
+        row = db.execute(
+            "SELECT u.name_key FROM devices d JOIN users u ON u.id = d.user_id "
+            "WHERE d.token_hash = ? AND d.expires_at > ?",
+            (_token_hash(token), time.time()),
+        ).fetchone()
+    return row[0] if row else None
+
+
+def remember_device(user: User, token: str | None) -> str | None:
+    """A new token for a cookie, or None if the browser is already known for this account.
+
+    It does not sign anybody in; it only gives the browser its own count of wrong passwords.
+    """
+    if _device_owner(token) == _name_key(user.username):
+        return None
+    new, now = secrets.token_urlsafe(32), time.time()
+    with database() as db:
+        db.execute("DELETE FROM devices WHERE expires_at < ?", (now,))
+        db.execute(
+            "INSERT INTO devices VALUES (?, ?, ?)", (_token_hash(new), user.id, now + DEVICE_SECONDS)
+        )
+    return new
 
 
 def session_user(token: str | None) -> User | None:

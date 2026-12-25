@@ -6,7 +6,7 @@ Only the account named in ADMIN_USERNAME gets in. The app for it is in the admin
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, field_validator
 
 from config import settings
@@ -116,15 +116,13 @@ def list_shared(admin: Admin) -> SharedDocuments:
 
 
 @router.post("/documents", response_model=DocumentInfo, status_code=202)
-async def share_document(
-    background_tasks: BackgroundTasks, admin: Admin, file: UploadFile = File(...)
-) -> DocumentInfo:
-    return await save_upload(file, SHARED, background_tasks)
+async def share_document(admin: Admin, file: UploadFile = File(...)) -> DocumentInfo:
+    return await save_upload(file, SHARED)
 
 
 @router.post("/documents/reindex", response_model=ReindexResponse, status_code=202)
-def reindex_shared(background_tasks: BackgroundTasks, admin: Admin) -> ReindexResponse:
-    return start_reindex(SHARED, background_tasks)
+def reindex_shared(admin: Admin) -> ReindexResponse:
+    return start_reindex(SHARED)
 
 
 @router.delete("/documents/{document_id}", status_code=204)

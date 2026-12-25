@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 AGENT_TESTS = HERE.parent / "agents" / "tests"
 TESTS = [HERE / name for name in (
     "test_documents.py", "test_chat.py", "test_history_settings.py", "test_evaluation.py", "test_regressions.py",
-    "test_reliability.py", "test_search_and_files.py", "test_streaming_and_tools.py", "test_accounts.py", "test_admin.py", "test_backup.py", "test_sharing.py", "test_chat_search.py", "test_export.py", "test_rerank.py", "test_folders.py", "test_dashboard.py",
+    "test_reliability.py", "test_search_and_files.py", "test_streaming_and_tools.py", "test_accounts.py", "test_admin.py", "test_backup.py", "test_sharing.py", "test_chat_search.py", "test_export.py", "test_rerank.py", "test_folders.py", "test_dashboard.py", "test_limits.py",
 )] + [AGENT_TESTS / name for name in ("test_followups.py", "test_web_agent.py", "test_general_chat.py", "test_link_reader.py", "test_youtube.py", "test_profile.py", "test_file_agent.py", "test_chat_memory.py")]
 
 
