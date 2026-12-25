@@ -63,6 +63,7 @@ with TestClient(app) as boss, TestClient(app) as dara, TestClient(app) as guest:
     ok("the admin is marked", row["Boss"]["is_admin"] and not row["dara"]["is_admin"] and row["Boss"]["last_active"] is None)
     o = overview.json()
     ok("totals of everyone", (o["users"], o["users_active"], o["documents"], o["questions"]) == (2, 1, 1, 1) and o["storage_bytes"] > 0)
+    ok("the period before is there to compare with", o["questions_before"] == 0)
     ok("one count per day", len(o["questions_per_day"]) == 7 and o["questions_per_day"][-1]["count"] == 1)
     ok("nothing private is sent", "SECRET" not in users.text + overview.text)
     ok("other periods are refused", boss.get("/api/admin/overview?days=5").status_code == 422)

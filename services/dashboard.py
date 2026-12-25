@@ -57,6 +57,7 @@ def build(owner_id: str | None, days: int, utc_offset_minutes: int = 0, now: dat
     today = ((now or datetime.now(timezone.utc)) + offset).date()
     dates = [(today - timedelta(days=n)).isoformat() for n in range(days - 1, -1, -1)]
     in_period = set(dates)
+    before_period = {(today - timedelta(days=n)).isoformat() for n in range(days, 2 * days)}
 
     records = registry.list(owner_id)
     documents = DocumentStats(
@@ -77,7 +78,7 @@ def build(owner_id: str | None, days: int, utc_offset_minutes: int = 0, now: dat
     per_day: Counter[str] = Counter()
     outcomes: Counter[str] = Counter({"documents": 0, "web": 0, "general": 0, "not_found": 0})
     cited: Counter[str] = Counter()
-    up = down = 0
+    up = down = before = 0
     low_rated: list[LowRatedAnswer] = []
     for conversation in store.list(owner_id):
         messages = conversation.messages
@@ -85,6 +86,7 @@ def build(owner_id: str | None, days: int, utc_offset_minutes: int = 0, now: dat
             if message.role != "assistant":
                 continue
             day = _local_date(message.created_at, offset)
+            before += day in before_period
             if day not in in_period:
                 continue
             per_day[day] += 1
@@ -110,6 +112,7 @@ def build(owner_id: str | None, days: int, utc_offset_minutes: int = 0, now: dat
         days=days,
         documents=documents,
         questions=sum(per_day.values()),
+        questions_before=before,
         questions_per_day=[DayCount(date=date, count=per_day[date]) for date in dates],
         outcomes=dict(outcomes),
         ratings_up=up,

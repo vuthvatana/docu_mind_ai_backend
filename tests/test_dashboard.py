@@ -73,6 +73,7 @@ local = {day.date: day.count for day in dashboard.build("local", 30, 420, now=NO
 ok("in Cambodia (UTC+7) 20:00 UTC is already the next day", local["2026-12-22"] == 2 and local["2026-12-21"] == 0)
 week = dashboard.build("local", 7, now=NOW)
 ok("7 days: older answers drop out everywhere", week.questions == 3 and week.ratings_down == 1 and week.outcomes["general"] == 0 and len(week.questions_per_day) == 7)
+ok("the period before is counted, to compare with", week.questions_before == 2 and d.questions_before == 0)
 ok("90 days includes the old question and its document", dashboard.build("local", 90, now=NOW).questions == 6 and dashboard.build("local", 90, now=NOW).never_cited == [])
 
 registry.remove("nda")

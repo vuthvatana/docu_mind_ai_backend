@@ -44,6 +44,7 @@ class DashboardResponse(BaseModel):
     days: int
     documents: DocumentStats
     questions: int  # questions answered in the period, stopped answers included
+    questions_before: int  # the same number of days just before the period, to compare with
     questions_per_day: list[DayCount]  # one entry per day, oldest first, zeros included
     outcomes: dict[Outcome, int]
     ratings_up: int

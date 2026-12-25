@@ -20,6 +20,7 @@ class AdminOverview(BaseModel):
     documents_failed: int
     documents_by_type: list[CountItem]  # most first
     questions: int  # in the period
+    questions_before: int  # in the same number of days just before it
     questions_per_day: list[DayCount]
     outcomes: dict[Outcome, int]
     ratings_up: int

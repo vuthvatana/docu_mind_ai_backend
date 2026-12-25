@@ -99,6 +99,7 @@ def overview(days: int, utc_offset_minutes: int) -> AdminOverview:
         documents_failed=figures.documents.failed,
         documents_by_type=figures.documents.by_type,
         questions=figures.questions,
+        questions_before=figures.questions_before,
         questions_per_day=figures.questions_per_day,
         outcomes=figures.outcomes,
         ratings_up=figures.ratings_up,
